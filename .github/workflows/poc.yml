@@ -1,0 +1,50 @@
+name: Safe PoC - whoami & uname
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  show-system:
+    # same trigger condition your workflow used
+    if: |
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Determine PR URL and head repo/ref
+        id: pr
+        run: |
+          # Resolve PR URL depending on event type (safe reads only)
+          if [ "${{ github.event_name }}" = "issue_comment" ]; then
+            echo "pr_url=${{ github.event.issue.pull_request.url }}" >> $GITHUB_OUTPUT
+          else
+            echo "pr_url=${{ github.event.pull_request.url }}" >> $GITHUB_OUTPUT
+          fi
+
+          PR_JSON=$(curl -s "${{ steps.pr.outputs.pr_url }}")
+          # Note: for public repos this will work without auth; adjust if you need authenticated reads
+          echo "fork_repo=$(echo "$PR_JSON" | jq -r '.head.repo.full_name')" >> $GITHUB_OUTPUT
+          echo "branch_name=$(echo "$PR_JSON" | jq -r '.head.ref')" >> $GITHUB_OUTPUT
+
+      - name: Checkout PR head branch (safe, no secrets used)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pr.outputs.fork_repo }}
+          ref: ${{ steps.pr.outputs.branch_name }}
+          fetch-depth: 0
+
+      - name: Run harmless system commands
+        run: |
+          echo "=== WHOAMI ==="
+          whoami
+          echo "=== UNAME -A ==="
+          uname -a
